@@ -362,7 +362,14 @@ private theorem cex_link_no_surround (s₁ t₁ s₂ t₂ : CexNode)
     (hs : cexSlot s₁ < cexSlot s₂) (ht : cexSlot t₂ < cexSlot t₁) : False := by
   cases s₁ <;> cases t₁ <;> try (cases h1)
   all_goals (cases s₂ <;> cases t₂ <;> try (cases h2))
-  all_goals (simp [cexSlot] at hs ht; omega)
+  all_goals (simp [cexSlot] at hs ht <;> omega)
+
+private theorem cex_all_lt {l : List CexNode} {t : CexNode}
+    (h : l.all (fun c => decide (cexSlot c < cexSlot t)) = true) :
+    ∀ c ∈ (l : List cexTree.Checkpoint), cexTree.slot c < cexTree.slot t := by
+  intro c hc
+  have hc' : c ∈ l := hc
+  exact of_decide_eq_true (List.all_eq_true.mp h c hc')
 
 /-- **Theorem 12 (Insufficiency of Classical Casper FFG Slashing under `leanSpec` Dynamic Anchor)**:
 For EVERY nonempty validator registry `N > 0`, under `leanSpec`'s exact relative-delta
@@ -389,34 +396,24 @@ theorem leanSpec_shifted_anchor_counterexample {N : Nat} (hN : 0 < N) :
       ([CexNode.B5, CexNode.G] : List cexTree.Checkpoint) CexNode.G := by
     apply DynamicExec.stepNoFin (T := cexTree) DynamicExec.init
       List.mem_cons_self hSM_0_5
-    · intro c hc
-      rw [List.mem_cons] at hc
-      rcases hc with rfl | hnil
-      · decide
-      · cases hnil
-    · exact ⟨by omega, Or.inl (by decide)⟩
+    · exact cex_all_lt (l := [CexNode.G]) (t := CexNode.B5) (by decide)
+    · exact ⟨show 0 ≤ 5 by omega, Or.inl (by decide)⟩
   -- Fork A: 0->5, 5->9, 9->12 (finalizes B9_A under F=0)
   have hForkA : DynamicExec IsJustifiableAfter (cexVotes N)
       ([CexNode.B12_A, CexNode.B9_A, CexNode.B5, CexNode.G] : List cexTree.Checkpoint) CexNode.B9_A := by
     have hstep9 : DynamicExec IsJustifiableAfter (cexVotes N)
         ([CexNode.B9_A, CexNode.B5, CexNode.G] : List cexTree.Checkpoint) CexNode.G := by
       apply DynamicExec.stepNoFin (T := cexTree) hstep5 List.mem_cons_self hSM_5_9
-      · intro c hc
-        rw [List.mem_cons] at hc; rcases hc with rfl | hc; · decide
-        rw [List.mem_cons] at hc; rcases hc with rfl | hc; · decide
-        cases hc
-      · exact ⟨by omega, Or.inr (Or.inl ⟨3, rfl⟩)⟩
+      · exact cex_all_lt (l := [CexNode.B5, CexNode.G]) (t := CexNode.B9_A) (by decide)
+      · exact ⟨show 0 ≤ 9 by omega, Or.inr (Or.inl ⟨3, rfl⟩)⟩
     apply DynamicExec.stepFin (T := cexTree) hstep9 List.mem_cons_self hSM_9_12
-    · intro c hc
-      rw [List.mem_cons] at hc; rcases hc with rfl | hc; · decide
-      rw [List.mem_cons] at hc; rcases hc with rfl | hc; · decide
-      rw [List.mem_cons] at hc; rcases hc with rfl | hc; · decide
-      cases hc
-    · exact ⟨by omega, Or.inr (Or.inr ⟨3, rfl⟩)⟩
-    · decide
+    · exact cex_all_lt (l := [CexNode.B9_A, CexNode.B5, CexNode.G]) (t := CexNode.B12_A) (by decide)
+    · exact ⟨show 0 ≤ 12 by omega, Or.inr (Or.inr ⟨3, rfl⟩)⟩
+    · exact show 0 < 9 by omega
     · intro x h1 h2 ⟨_, hjd⟩
       change 9 < x at h1
       change x < 12 at h2
+      change IsJustifiableDelta (x - 0) at hjd
       have hsub : x - 0 = x := by omega
       rw [hsub] at hjd
       exact no_justifiable_between_rungs 7 x (by change 9 < x; omega) (by change x < 12; omega) hjd
@@ -426,38 +423,29 @@ theorem leanSpec_shifted_anchor_counterexample {N : Nat} (hN : 0 < N) :
     have hstep6 : DynamicExec IsJustifiableAfter (cexVotes N)
         ([CexNode.B6_B, CexNode.B5, CexNode.G] : List cexTree.Checkpoint) CexNode.B5 := by
       apply DynamicExec.stepFin (T := cexTree) hstep5 List.mem_cons_self hSM_5_6
-      · intro c hc
-        rw [List.mem_cons] at hc; rcases hc with rfl | hc; · decide
-        rw [List.mem_cons] at hc; rcases hc with rfl | hc; · decide
-        cases hc
-      · exact ⟨by omega, Or.inr (Or.inr ⟨2, rfl⟩)⟩
-      · decide
+      · exact cex_all_lt (l := [CexNode.B5, CexNode.G]) (t := CexNode.B6_B) (by decide)
+      · exact ⟨show 0 ≤ 6 by omega, Or.inr (Or.inr ⟨2, rfl⟩)⟩
+      · exact show 0 < 5 by omega
       · intro x h1 h2; change 5 < x at h1; change x < 6 at h2; omega
     have hstep11 : DynamicExec IsJustifiableAfter (cexVotes N)
         ([CexNode.B11_B, CexNode.B6_B, CexNode.B5, CexNode.G] : List cexTree.Checkpoint) CexNode.B5 := by
       apply DynamicExec.stepNoFin (T := cexTree) hstep6 List.mem_cons_self hSM_6_11
-      · intro c hc
-        rw [List.mem_cons] at hc; rcases hc with rfl | hc; · decide
-        rw [List.mem_cons] at hc; rcases hc with rfl | hc; · decide
-        rw [List.mem_cons] at hc; rcases hc with rfl | hc; · decide
-        cases hc
-      · exact ⟨by omega, Or.inr (Or.inr ⟨2, rfl⟩)⟩
+      · exact cex_all_lt (l := [CexNode.B6_B, CexNode.B5, CexNode.G]) (t := CexNode.B11_B) (by decide)
+      · exact ⟨show 5 ≤ 11 by omega, Or.inr (Or.inr ⟨2, rfl⟩)⟩
     apply DynamicExec.stepFin (T := cexTree) hstep11 List.mem_cons_self hSM_11_14
-    · intro c hc
-      rw [List.mem_cons] at hc; rcases hc with rfl | hc; · decide
-      rw [List.mem_cons] at hc; rcases hc with rfl | hc; · decide
-      rw [List.mem_cons] at hc; rcases hc with rfl | hc; · decide
-      rw [List.mem_cons] at hc; rcases hc with rfl | hc; · decide
-      cases hc
-    · exact ⟨by omega, Or.inr (Or.inl ⟨3, rfl⟩)⟩
-    · decide
+    · exact cex_all_lt (l := [CexNode.B11_B, CexNode.B6_B, CexNode.B5, CexNode.G]) (t := CexNode.B14_B) (by decide)
+    · exact ⟨show 5 ≤ 14 by omega, Or.inr (Or.inl ⟨3, rfl⟩)⟩
+    · exact show 5 < 11 by omega
     · intro x h1 h2 ⟨_, hjd⟩
       change 11 < x at h1
       change x < 14 at h2
+      change IsJustifiableDelta (x - 5) at hjd
       have hd1 : ladderRung 6 < x - 5 := by change 6 < x - 5; omega
       have hd2 : x - 5 < ladderRung 7 := by change x - 5 < 9; omega
       exact no_justifiable_between_rungs 6 (x - 5) hd1 hd2 hjd
-  refine ⟨hForkA, hForkB, ⟨by decide, by decide⟩, ?_, ?_⟩
+  refine ⟨hForkA, hForkB,
+    ⟨fun h => by change false = true at h; cases h,
+     fun h => by change false = true at h; cases h⟩, ?_, ?_⟩
   · intro _ ⟨s₁, t₁, s₂, t₂, hv1, hv2, hslot, hne⟩
     exact hne (cex_link_no_double s₁ t₁ s₂ t₂ hv1 hv2 hslot)
   · intro _ ⟨s₁, t₁, s₂, t₂, hv1, hv2, hs, ht⟩
@@ -500,7 +488,7 @@ private theorem tightChain_anc_head {T : BlockTree} {N : Nat} {V : VoteSystem T 
   | t, s :: rest, TightChain.cons hsm hrest, c, hc => by
     rw [List.mem_cons] at hc
     rcases hc with rfl | hc'
-    · exact T.ancestor_refl t
+    · exact T.ancestor_refl _
     · exact T.ancestor_trans (tightChain_anc_head hrest c hc') hsm.2.1
 
 private theorem tightChain_comparable {T : BlockTree} {N : Nat} {V : VoteSystem T N} :
@@ -516,7 +504,7 @@ private theorem tightChain_comparable {T : BlockTree} {N : Nat} {V : VoteSystem 
   | _, @TightChain.cons _ _ _ s t rest hsm hrest, a, ha, b, hb => by
     rw [List.mem_cons] at ha hb
     rcases ha with rfl | ha' <;> rcases hb with rfl | hb'
-    · exact Or.inl (T.ancestor_refl t)
+    · exact Or.inl (T.ancestor_refl _)
     · exact Or.inr (T.ancestor_trans (tightChain_anc_head hrest b hb') hsm.2.1)
     · exact Or.inl (T.ancestor_trans (tightChain_anc_head hrest a ha') hsm.2.1)
     · exact tightChain_comparable hrest a ha' b hb'
@@ -623,10 +611,16 @@ private theorem forwardChain_subset {T : BlockTree} {N : Nat} {V : VoteSystem T 
     ∀ {x : T.Checkpoint} {l₁ l₂ : List T.Checkpoint},
       ForwardChain V (x :: l₁) → ForwardChain V (x :: l₂) →
       (∀ c ∈ x :: l₁, c ∈ x :: l₂) ∨ (∀ c ∈ x :: l₂, c ∈ x :: l₁)
-  | x, [], _, _, _ => Or.inl (fun c hc => by
-      rw [List.mem_cons] at hc; rcases hc with rfl | hnil; · exact List.mem_cons_self; · cases hnil)
-  | x, _, [], _, _ => Or.inr (fun c hc => by
-      rw [List.mem_cons] at hc; rcases hc with rfl | hnil; · exact List.mem_cons_self; · cases hnil)
+  | x, [], _, _, _ => Or.inl fun c hc => by
+      rw [List.mem_cons] at hc
+      rcases hc with rfl | hnil
+      · exact List.mem_cons_self
+      · cases hnil
+  | x, _, [], _, _ => Or.inr fun c hc => by
+      rw [List.mem_cons] at hc
+      rcases hc with rfl | hnil
+      · exact List.mem_cons_self
+      · cases hnil
   | x, y₁ :: r₁, y₂ :: r₂, ForwardChain.step h1 hr1, ForwardChain.step h2 hr2 => by
     have hy : y₁ = y₂ := by
       by_cases hlt1 : T.slot y₁ < T.slot y₂

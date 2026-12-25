@@ -68,7 +68,7 @@ def produceClampedTarget (chain : List Nat) (safeTarget finalizedSlot justifiedS
 private theorem lookbackWalk_mem {steps lowerBound : Nat} :
     ∀ {chain : List Nat} {x : Nat},
       x ∈ lookbackWalk steps lowerBound chain → x ∈ chain
-  | [], _, hx => hx
+  | [], _, hx => by cases steps <;> exact hx
   | [b], _, hx => by
     cases steps <;> exact hx
   | b :: p :: rest, x, hx => by
@@ -92,6 +92,12 @@ private theorem lookbackWalk_nonempty {steps lowerBound : Nat} :
       split
       · exact lookbackWalk_nonempty (List.cons_ne_nil p rest)
       · exact List.cons_ne_nil b (p :: rest)
+
+private theorem justifiabilityWalk_cons_cons (fin b p : Nat) (rest : List Nat) :
+    justifiabilityWalk fin (b :: p :: rest) =
+      if b ≤ fin then b
+      else if isJustifiableAfterBool b fin then b
+      else justifiabilityWalk fin (p :: rest) := rfl
 
 private theorem justifiabilityWalk_mem {fin : Nat} :
     ∀ {chain : List Nat}, chain ≠ [] → justifiabilityWalk fin chain ∈ chain
@@ -131,10 +137,33 @@ theorem issue_1206_assertion_violation :
     IsJustifiableAfter 45 42 ∧
     getAttestationTarget issue1206Chain 42 42 = 45 ∧
     getAttestationTarget issue1206Chain 42 42 < 49 := by
-  refine ⟨?_, ?_, ?_, rfl, by decide⟩
-  · intro h; have hb := (isJustifiableAfterBool_eq_true_iff 50 42).mpr h; cases hb
-  · intro h; have hb := (isJustifiableAfterBool_eq_true_iff 49 42).mpr h; cases hb
-  · exact (isJustifiableAfterBool_eq_true_iff 45 42).mp rfl
+  have h50 : ¬ IsJustifiableAfter 50 42 := fun ⟨_, hjd⟩ =>
+    no_justifiable_between_rungs 6 (50 - 42) (by decide) (by decide) hjd
+  have h49 : ¬ IsJustifiableAfter 49 42 := fun ⟨_, hjd⟩ =>
+    no_justifiable_between_rungs 6 (49 - 42) (by decide) (by decide) hjd
+  have h45 : IsJustifiableAfter 45 42 := ⟨by omega, Or.inl (by decide)⟩
+  have hb50 : isJustifiableAfterBool 50 42 = false := by
+    cases hv : isJustifiableAfterBool 50 42
+    · rfl
+    · exact absurd ((isJustifiableAfterBool_eq_true_iff 50 42).mp hv) h50
+  have hb49 : isJustifiableAfterBool 49 42 = false := by
+    cases hv : isJustifiableAfterBool 49 42
+    · rfl
+    · exact absurd ((isJustifiableAfterBool_eq_true_iff 49 42).mp hv) h49
+  have hb45 : isJustifiableAfterBool 45 42 = true :=
+    (isJustifiableAfterBool_eq_true_iff 45 42).mpr h45
+  have htarget : getAttestationTarget issue1206Chain 42 42 = 45 := by
+    have hlb : lookbackWalk JUSTIFICATION_LOOKBACK_SLOTS (max 42 42) issue1206Chain =
+        [50, 49, 45, 42] := by decide
+    unfold getAttestationTarget
+    rw [hlb]
+    rw [justifiabilityWalk_cons_cons]
+    simp only [hb50, show ¬(50 ≤ 42) by omega, Bool.false_eq_true, ↓reduceIte]
+    rw [justifiabilityWalk_cons_cons]
+    simp only [hb49, show ¬(49 ≤ 42) by omega, Bool.false_eq_true, ↓reduceIte]
+    rw [justifiabilityWalk_cons_cons]
+    simp [hb45]
+  refine ⟨h50, h49, h45, htarget, by rw [htarget]; omega⟩
 
 /-- **Theorem 15 (`leanSpec` PR #1207 Clamp Universal Soundness)**:
 For *every* nonempty head chain containing `justifiedSource` with `fin ≤ justifiedSource`:
@@ -156,9 +185,9 @@ theorem pr_1207_clamp_soundness
       tgt = getAttestationTarget chain safeTarget fin) := by
   dsimp only [produceClampedTarget]
   by_cases hlt : getAttestationTarget chain safeTarget fin < justifiedSource
-  · simp only [hlt, ↓reduceIte]
+  · rw [if_pos hlt]
     refine ⟨Nat.le_refl _, hF_le_J, hJ_mem, fun hge => by omega⟩
-  · simp only [hlt, ↓reduceIte]
+  · rw [if_neg hlt]
     have hge : justifiedSource ≤ getAttestationTarget chain safeTarget fin :=
       Nat.le_of_not_lt hlt
     refine ⟨hge, Nat.le_trans hF_le_J hge, getAttestationTarget_mem hne, fun _ => rfl⟩
@@ -203,6 +232,29 @@ def issue1211RefusalTrace : List (Nat × Nat) :=
   [(9, 20), (20, 36), (36, 169), (169, 240), (240, 342), (342, 400), (400, 484),
    (484, 529), (529, 600), (600, 729), (729, 841), (841, 900), (900, 961)]
 
+private theorem just_sq (n : Nat) : IsJustifiableAfter (n * n) 0 :=
+  ⟨Nat.zero_le _, Or.inr (Or.inl ⟨n, Nat.sub_zero _⟩)⟩
+
+private theorem just_pronic (n : Nat) : IsJustifiableAfter (n * (n + 1)) 0 :=
+  ⟨Nat.zero_le _, Or.inr (Or.inr ⟨n, Nat.sub_zero _⟩)⟩
+
+private theorem refusal_step_ok (s t mid : Nat)
+    (hs : IsJustifiableAfter s 0)
+    (ht : IsJustifiableAfter t 0)
+    (hmid_lo : s < mid) (hmid_hi : mid < t)
+    (hmid : IsJustifiableAfter mid 0) :
+    (isJustifiableAfterBool s 0 &&
+     isJustifiableAfterBool t 0 &&
+     !noJustifiableBetweenBool 0 s t) = true := by
+  have hbs : isJustifiableAfterBool s 0 = true := (isJustifiableAfterBool_eq_true_iff s 0).mpr hs
+  have hbt : isJustifiableAfterBool t 0 = true := (isJustifiableAfterBool_eq_true_iff t 0).mpr ht
+  have hbf : noJustifiableBetweenBool 0 s t = false := by
+    cases hv : noJustifiableBetweenBool 0 s t
+    · rfl
+    · exfalso
+      exact (noJustifiableBetweenBool_eq_true_iff 0 s t).mp hv mid hmid_lo hmid_hi hmid
+  simp [hbs, hbt, hbf]
+
 /-- **Theorem 16 (`leanSpec` Issue #1211 Finality Stall & Adjacent-Rung Escape)**:
 1. Every transition `(s, t)` in the Issue #1211 stall trace jumps between justifiable rungs
    yet FAILS the `state_transition.py` finalization gap check (`noJustifiableBetweenBool 0 s t = false`).
@@ -217,7 +269,28 @@ theorem issue_1211_stall_trace_verified :
     ladderRung 63 = 961 ∧
     ladderRung 64 = 992 ∧
     (∀ x : Nat, 961 < x → x < 992 → ¬ IsJustifiableAfter x 0) := by
-  refine ⟨by decide, by decide, by decide, ?_⟩
+  have htrace : (issue1211RefusalTrace.all fun p =>
+      isJustifiableAfterBool p.1 0 &&
+      isJustifiableAfterBool p.2 0 &&
+      !noJustifiableBetweenBool 0 p.1 p.2) = true := by
+    rw [List.all_eq_true]
+    intro p hp
+    simp only [issue1211RefusalTrace, List.mem_cons, List.not_mem_nil, or_false] at hp
+    rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    · exact refusal_step_ok 9 20 12 (just_sq 3) (just_pronic 4) (by omega) (by omega) (just_pronic 3)
+    · exact refusal_step_ok 20 36 25 (just_pronic 4) (just_sq 6) (by omega) (by omega) (just_sq 5)
+    · exact refusal_step_ok 36 169 42 (just_sq 6) (just_sq 13) (by omega) (by omega) (just_pronic 6)
+    · exact refusal_step_ok 169 240 182 (just_sq 13) (just_pronic 15) (by omega) (by omega) (just_pronic 13)
+    · exact refusal_step_ok 240 342 256 (just_pronic 15) (just_pronic 18) (by omega) (by omega) (just_sq 16)
+    · exact refusal_step_ok 342 400 361 (just_pronic 18) (just_sq 20) (by omega) (by omega) (just_sq 19)
+    · exact refusal_step_ok 400 484 420 (just_sq 20) (just_sq 22) (by omega) (by omega) (just_pronic 20)
+    · exact refusal_step_ok 484 529 506 (just_sq 22) (just_sq 23) (by omega) (by omega) (just_pronic 22)
+    · exact refusal_step_ok 529 600 552 (just_sq 23) (just_pronic 24) (by omega) (by omega) (just_pronic 23)
+    · exact refusal_step_ok 600 729 625 (just_pronic 24) (just_sq 27) (by omega) (by omega) (just_sq 25)
+    · exact refusal_step_ok 729 841 756 (just_sq 27) (just_sq 29) (by omega) (by omega) (just_pronic 27)
+    · exact refusal_step_ok 841 900 870 (just_sq 29) (just_sq 30) (by omega) (by omega) (just_pronic 29)
+    · exact refusal_step_ok 900 961 930 (just_sq 30) (just_sq 31) (by omega) (by omega) (just_pronic 30)
+  refine ⟨htrace, by decide, by decide, ?_⟩
   have h := (finalization_gap_iff_adjacent_rungs 0 63 64 (by decide)).mpr rfl
   have h63 : 0 + ladderRung 63 = 961 := by decide
   have h64 : 0 + ladderRung 64 = 992 := by decide
