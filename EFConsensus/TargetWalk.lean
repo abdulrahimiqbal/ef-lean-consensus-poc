@@ -155,7 +155,8 @@ theorem issue_1206_assertion_violation :
   have htarget : getAttestationTarget issue1206Chain 42 42 = 45 := by
     have hlb : lookbackWalk JUSTIFICATION_LOOKBACK_SLOTS (max 42 42) issue1206Chain =
         [50, 49, 45, 42] := by decide
-    unfold getAttestationTarget
+    change justifiabilityWalk 42
+      (lookbackWalk JUSTIFICATION_LOOKBACK_SLOTS (max 42 42) issue1206Chain) = 45
     rw [hlb]
     rw [justifiabilityWalk_cons_cons]
     simp only [hb50, show ¬(50 ≤ 42) by omega, Bool.false_eq_true, ↓reduceIte]
@@ -185,12 +186,12 @@ theorem pr_1207_clamp_soundness
       tgt = getAttestationTarget chain safeTarget fin) := by
   dsimp only [produceClampedTarget]
   by_cases hlt : getAttestationTarget chain safeTarget fin < justifiedSource
-  · rw [if_pos hlt]
+  · simp only [hlt, ↓reduceIte]
     refine ⟨Nat.le_refl _, hF_le_J, hJ_mem, fun hge => by omega⟩
-  · rw [if_neg hlt]
+  · simp only [hlt, ↓reduceIte]
     have hge : justifiedSource ≤ getAttestationTarget chain safeTarget fin :=
       Nat.le_of_not_lt hlt
-    refine ⟨hge, Nat.le_trans hF_le_J hge, getAttestationTarget_mem hne, fun _ => rfl⟩
+    exact ⟨hge, Nat.le_trans hF_le_J hge, getAttestationTarget_mem hne, fun _ => trivial⟩
 
 /-- Executable range-based gap check matching `state_transition.py`:
 returns `true` iff no slot strictly in `(s, t)` is justifiable after `fin`. -/

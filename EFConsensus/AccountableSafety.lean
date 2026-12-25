@@ -443,9 +443,10 @@ theorem leanSpec_shifted_anchor_counterexample {N : Nat} (hN : 0 < N) :
       have hd1 : ladderRung 6 < x - 5 := by change 6 < x - 5; omega
       have hd2 : x - 5 < ladderRung 7 := by change x - 5 < 9; omega
       exact no_justifiable_between_rungs 6 (x - 5) hd1 hd2 hjd
-  refine ⟨hForkA, hForkB,
-    ⟨fun h => by change false = true at h; cases h,
-     fun h => by change false = true at h; cases h⟩, ?_, ?_⟩
+  refine ⟨hForkA, hForkB, ?_, ?_, ?_⟩
+  · constructor
+    · intro h; change false = true at h; cases h
+    · intro h; change false = true at h; cases h
   · intro _ ⟨s₁, t₁, s₂, t₂, hv1, hv2, hslot, hne⟩
     exact hne (cex_link_no_double s₁ t₁ s₂ t₂ hv1 hv2 hslot)
   · intro _ ⟨s₁, t₁, s₂, t₂, hv1, hv2, hs, ht⟩
