@@ -1,0 +1,84 @@
+name: Lean 4.36.0 Build & Axiom Audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install elan & Lean v4.36.0 toolchain
+        run: |
+          curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> $GITHUB_PATH
+
+      - name: Static source hygiene audit (zero sorry / admit / native_decide / custom axiom)
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          lean_files = sorted(
+              p for p in pathlib.Path(".").rglob("*.lean")
+              if ".lake" not in p.parts
+          )
+          assert lean_files, "No .lean files found"
+          total_loc = 0
+          for path in lean_files:
+              text = path.read_text(encoding="utf-8")
+              total_loc += len(text.splitlines())
+              # Strip line and block comments before checking forbidden tokens
+              no_block = re.sub(r"/-.*?-/", "", text, flags=re.S)
+              no_comments = re.sub(r"--.*", "", no_block)
+              for kw in ("sorry", "admit", "native_decide"):
+                  if re.search(rf"\b{kw}\b", no_comments):
+                      print(f"ERROR: forbidden token '{kw}' found in {path}")
+                      sys.exit(1)
+              if re.search(r"^\s*(?:private\s+|protected\s+)?axiom\b", no_comments, flags=re.M):
+                  print(f"ERROR: custom axiom declaration found in {path}")
+                  sys.exit(1)
+          print(f"Hygiene OK across {len(lean_files)} Lean files ({total_loc} LOC): 0 sorry, 0 admit, 0 native_decide, 0 custom axioms.")
+          PY
+
+      - name: Fetch Mathlib cache and build EFConsensus
+        run: |
+          lake exe cache get
+          lake build
+
+      - name: Axiom audit (CheckAxioms.lean — standard Lean axioms only)
+        run: |
+          set -o pipefail
+          lake env lean CheckAxioms.lean 2>&1 | tee check_axioms.out
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          out = pathlib.Path("check_axioms.out").read_text(encoding="utf-8")
+          if re.search(r"\berror:|sorryAx|ofReduceBool|trustCompiler", out):
+              print("ERROR: forbidden axiom or Lean error detected in CheckAxioms.lean output")
+              sys.exit(1)
+
+          allowed = {"propext", "Classical.choice", "Quot.sound"}
+          audited = 0
+          for line in out.splitlines():
+              m_dep = re.match(r"^'([^']+)' depends on axioms: \[([^\]]*)\]$", line.strip())
+              m_none = re.match(r"^'([^']+)' does not depend on any axioms$", line.strip())
+              if m_dep:
+                  thm = m_dep.group(1)
+                  axioms = {a.strip() for a in m_dep.group(2).split(",") if a.strip()}
+                  bad = axioms - allowed
+                  if bad:
+                      print(f"ERROR: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                      sys.exit(1)
+                  audited += 1
+              elif m_none:
+                  audited += 1
+
+          print(f"Axiom audit PASSED: {audited} audited theorems depend solely on subsets of {sorted(allowed)}.")
+          assert audited == 25, f"Expected 25 audited theorems, got {audited}"
+          PY
